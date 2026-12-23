@@ -64,7 +64,7 @@ Each patch edits the game's compiled bundles in both copies (`app/site/next/js` 
 | `patch-shot-movement.cjs` | Player movement on every shot event: horizontal speed, forward and strafe input, walk, crouch, airborne, ticks since the last input. Feeds counter-strafe and walk/crouch findings. |
 | `patch-enemy-shot-tracer.cjs` | Every `enemyShot` event carries origin, direction and the point where the ray ends (a wall, the aim point, or the end of range). |
 | `patch-enemy-tracer-draw.cjs` | Enemy tracers are drawn along that resolved path instead of a guessed one. Shots stopped by a wall are drawn up to the wall. |
-| `patch-enemy-tracer-original.cjs` | The same enemy tracers in the "Original" appearance mode (they used to need Custom mode). |
+| (removed in the sync with upstream) | `patch-enemy-tracer-original.cjs`: upstream now draws enemy tracers in "Original" mode itself (`aim-tracers/bot-3p.mjs`), fed by the resolved path above. |
 | `patch-tracking-autofire.cjs` | **Tracking drills fire by themselves** (19 Nov 2026). In a scene scored `tracking` with hold-to-fire (the five Target Workshop tracking drills and the game's own tracking scene) the simulation treats the fire button as held for the whole round, so the player does not hold mouse button 1; a hit is on target, a miss is off target, as before. One edit to the fire flag in `CnrSARj_.js`. |
 | `patch-sight-line.cjs` | **Line of sight to each enemy** (19 Nov 2026). Every enemy in the analytics snapshot says whether the player can see it (`los` 1 or 0: a clear line from the player's eye to its head, chest or legs, or to a sphere target's centre; walls, smokes and flash volumes block it), reusing the game's own bot "can see" test (`canSee`). The worker also forwards the player's `blindUntil` (a flash). Only computed while analytics is on. |
 | `patch-swing-events.cjs` | A short list of world events kept by the simulation: you killed or hurt a bot, and sounds you make (gunshots, running footsteps). |
@@ -77,7 +77,7 @@ The worker side (`app/site/local/worker-game-entry.mjs`) keeps only the fields t
 ## 4. Enemy tracers
 
 - `app/site/aim-tracers/enemy-shots.mjs` turns an `enemyShot` event into a tracer shot.
-- `renderer.mjs` draws enemy trails (capped at 40 live at once) and, in Original mode, accepts enemy shots only (the game draws the player's own tracers there).
+- `renderer.mjs` draws enemy trails in Custom mode; in Original mode `bot-3p.mjs` draws them (both from upstream).
 - `settings.mjs`: the enemy tracer is on by default with its own colour.
 - `app/advanced-tracers.js`: the settings panel has separate "Your shots" and "Enemy shots" boxes.
 

@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "id": "l4-nocturnum-phantom",
+  "name": "Nocturnum Phantom",
+  "swatch": "#b3243b",
+  "weapon": "phantom",
+  "level": 4,
+  "modelLevel": 3,
+  "files": {
+    "viewmodel/l4-nocturnum-phantom.pack": {
+      "bytes": 7226530,
+      "sha256": "d0575ceff04409d531725b6de966d03bbb2ac75961b4c39dfedafa409842e7fe"
+    },
+    "ui/thumbnail.png": {
+      "bytes": 48996,
+      "sha256": "686a0a496b0a376a90fd30018e1b9894118d4396f3da4b46c275f5fc5e610460"
+    },
+    "vfx.json": {
+      "bytes": 14503,
+      "sha256": "465a5860c967c2f73ddc0c9c8c9f7224b51f6c54c32a2180827d63718ea00793"
+    },
+    "audio/kill1.wav": {
+      "bytes": 542812,
+      "sha256": "85d1c9958ae87c278ecf1da728202bc8dd9d65584e4c1dffb43cbd13a8328735"
+    },
+    "audio/kill2.wav": {
+      "bytes": 542812,
+      "sha256": "c364560aa1f46f77c896ec2fb7b602c18f9cbc740e464a78b25104a89f0964d3"
+    },
+    "audio/kill3.wav": {
+      "bytes": 542812,
+      "sha256": "23f4065cceaafc4028750d9586fdbb76300618dfc75e0c50a20eace603bbba7e"
+    },
+    "audio/kill4.wav": {
+      "bytes": 542812,
+      "sha256": "7f5e51fb0cd80dadc90d32bcba3f740413dc3e402afc1849587b7d670d19114b"
+    },
+    "audio/kill5.wav": {
+      "bytes": 1085304,
+      "sha256": "fc575ef6bbf5487bf54ec9582409192c8d116e01e9707c08d4199ac71a522c6e"
+    },
+    "audio/fire.wav": {
+      "bytes": 380092,
+      "sha256": "207b8fd31315f61f33bef925e4f07cd806b7573739e91494848f2a9e4ce98443"
+    }
+  }
+}

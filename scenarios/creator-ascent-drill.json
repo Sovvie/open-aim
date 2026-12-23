@@ -5,7 +5,7 @@
   "docBytes": 13306,
   "featured": false,
   "mapId": "ascent",
-  "name": "Ascent drill",
+  "name": "Ascent HOLD A SITE",
   "parSeconds": 10,
   "playCount": 0,
   "sceneKey": "set-d91e59534def4218",
@@ -22,7 +22,7 @@
   "createTime": "2026-11-11 01:43:25",
   "description": "Trades: kill one and the next swings in. Bots don't shoot.",
   "docBytes": 13306,
-  "name": "Ascent drill",
+  "name": "Ascent HOLD A SITE",
   "playCount": 0,
   "sceneHash": "2d6b4c91f0255090",
   "sceneKey": "set-d91e59534def4218",
@@ -60,7 +60,7 @@
    "schemaVersion": 2,
    "meta": {
     "id": "studio-32581357d7fbb671",
-    "name": "Ascent drill",
+    "name": "Ascent HOLD A SITE",
     "seed": 5976203,
     "createdAt": 0
    },

@@ -23,8 +23,9 @@
   }
   async function run(action) {
     try { const next = await action(); if (next?.status) receive(next); return true; }
-    catch (error) { if (!panel) open(); panel.querySelector("[role=status]").textContent = error.message; return false; }
+    catch (error) { if (!panel) open(); const status = panel.querySelector("[role=status]"); status.setAttribute("data-error", ""); status.textContent = error.message; return false; }
   }
+  const megabytes = n => n >= 1048576 ? (n / 1048576).toFixed(n >= 104857600 ? 0 : 1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
   function close() {
     if (!panel) return;
     const previous = panel.previousFocus; panel.remove(); panel = null;
@@ -62,7 +63,7 @@
   }
   function render() {
     if (!panel || !state) return;
-    const busy = ["downloading", "installing", "checking"].includes(state.status);
+    const busy = ["downloading", "installing", "checking", "checking-files"].includes(state.status);
     panel.querySelector("[data-version]").textContent = `Installed version: ${state.currentVersion}${state.release ? ` · Available: ${state.release.version}` : ""}`;
     panel.querySelector("[data-description]").textContent = state.supported
       ? "Updates come from published releases on the official open-aim GitHub repository. Installing closes the app and opens the new version."
@@ -74,28 +75,37 @@
     panel.querySelector("[data-folder]").hidden = !state.supported || !state.release;
     panel.querySelector("output").textContent = state.directory;
     panel.querySelector("[data-browse]").disabled = busy;
-    const progress = panel.querySelector("progress"); progress.hidden = state.status !== "downloading"; progress.value = state.progress;
-    panel.querySelector("[role=status]").textContent = state.error || ({ checking: "Checking GitHub…", latest: "No newer release is available.", downloading: `Downloading and verifying installer… ${state.progress}%`, installing: "Opening the installer. openVaim will close to finish updating." }[state.status] || "");
+    const progress = panel.querySelector("progress"); progress.hidden = state.status !== "downloading" && state.status !== "checking-files"; progress.value = state.progress;
+    panel.querySelector("[role=status]").toggleAttribute("data-error", !!state.error);
+    panel.querySelector("[role=status]").textContent = state.error || ({ checking: "Checking GitHub…", latest: "No newer release is available.", "checking-files": `Checking installed files… ${state.progress}%`,
+      // patch-updater-v1: quick updates only download the changed files
+      downloading: state.updateKind === "patch" ? `Downloading changed files (${megabytes(state.downloadBytes)})… ${state.progress}%` : `Downloading and verifying installer… ${state.progress}%`,
+      installing: state.updateKind === "patch" ? "Applying the update. openVaim will restart in a moment." : "Opening the installer. openVaim will close to finish updating." }[state.status] || "");
     const actions = panel.querySelector(".aim-update-actions");
     // Leave focused action buttons intact when download progress changes.
     const mode = `${state.status}:${!!state.release}:${state.supported}`;
     if (actions.dataset.mode === mode) return;
     actions.dataset.mode = mode; actions.replaceChildren();
-    if (state.status === "downloading") actions.append(button("Cancel download", () => run(api.cancel)));
+    if (state.status === "downloading" || state.status === "checking-files") actions.append(button("Cancel download", () => run(api.cancel)));
     else if (!busy) {
       if (state.release) {
         if (state.supported) {
           const install = button("Update and restart now", () => run(api.install)); install.className = "aim-update-primary"; actions.append(install);
         }
-        actions.append(button("Remind me in 7 days", () => run(api.snooze).then(ok => ok && close())), button("Skip this version", () => run(api.skip).then(ok => ok && close())));
+        actions.append(button("Cancel", close)); // update-prompt-v1: no remind / skip; it asks again next launch
       }
       actions.append(button("Check for updates", () => run(api.check)), button("View GitHub releases", () => run(api.releases)));
     }
   }
   function mount() {
     if (toast && !toast.isConnected) toast = null;
-    // The Updates button in the lobby bar (lobby-bar.js) shows a dot while one is available.
-    document.documentElement.toggleAttribute("data-aim-update-available", state?.status === "available");
+    // update-badge-v1: the Updates button in the lobby bar (lobby-bar.js) shows a red "!" while a newer version
+    // is waiting, also after "Remind me in 7 days" (state.pendingVersion, kept by release-updates.js).
+    const waiting = state?.status === "available" ? state.release?.version : state?.pendingVersion;
+    document.documentElement.toggleAttribute("data-aim-update-available", !!waiting);
+    const updatesButton = document.querySelector(".es-bar-updates");
+    const title = waiting ? `openVaim ${waiting} is available` : "Check for updates";
+    if (updatesButton && updatesButton.title !== title) updatesButton.title = title;
     if (state?.status !== "available" || dismissed || panel) { toast?.remove(); toast = null; return; }
     const lobby = document.querySelector(".hall-root");
     if (!lobby || !lobby.getClientRects().length || document.pointerLockElement ||
@@ -103,7 +113,12 @@
     if (toast) return;
     toast = document.createElement("aside"); toast.className = "aim-update-toast"; toast.setAttribute("aria-label", "Update available");
     const text = document.createElement("p"); text.textContent = `openVaim ${state.release.version} is available.`;
-    toast.append(text, button("Update now…", open), button("Remind me in 7 days", () => run(api.snooze)), button("Skip this version", () => run(api.skip)));
+    // update-prompt-v1: asked on every launch. "Update now" starts the download + install right away in the
+    // installed app (the panel shows progress); portable / dev builds get the panel with the GitHub link.
+    // "Cancel" hides it until the next launch; the "!" on the Updates button stays.
+    const updateNow = button("Update now", () => { open(); if (state?.supported) run(api.install); });
+    updateNow.className = "aim-update-primary";
+    toast.append(text, updateNow, button("Cancel", () => { dismissed = true; toast?.remove(); toast = null; }));
     lobby.appendChild(toast);
   }
   function receive(next) {

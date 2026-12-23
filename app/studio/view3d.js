@@ -2,11 +2,13 @@
 // It only draws and answers "what is under the mouse"; editing stays in studio.js, which
 // passes in everything it needs (drill, selection, helpers) and handles the results.
 import * as THREE from "./vendor/three.module.js";
-import { arenaBlocks, surfaceFor, darkArena, targetColor } from './arena.js';
+import { arenaBlocks, surfaceFor, darkArena, targetColor, arenaColor } from './arena.js';
 import { dimensions, wallDepth } from './transform.js';
 import { aimApplySurface, aimSurfaceSpec } from '/_assets/r20261021-1/next/js/CnrSARj_.js';
+import { updateCrateOcclusion } from '/local/studio-crate-occlusion.mjs';
 import { loadDetailedMap } from './detailed-map.js';
 import { agentModel, agentModelNow } from './agent-models.js';
+import { isDot, dotRadius, dotHeight, dotColor, hunterMarks } from './drill.js';
 
 const RED = 0xe0646f, RED_SHOOT = 0xff4655, GREEN = 0x4ade80, ORANGE = 0xffb547, TEAL = 0x2fe0c8, AIR = 0x7fd8ff, SPOT = 0xb98cff;
 const rad = (d) => (d * Math.PI) / 180;
@@ -79,7 +81,7 @@ export function createView3D(container, { redraw = () => {} } = {}) {
   // Geometry/settings changes still use the complete rebuild below.
   function moveSelected(drill, sel, h, previewing) {
     const item = drill.items.find(it => it.id === sel);
-    if (previewing || !item || !['wall', 'block'].includes(item.kind)) {
+    if (previewing || !item || !['wall', 'block', 'smoke'].includes(item.kind)) { // smoke-drag-v1: smokes too
       translationKey = ''; translatedItem = null; return false;
     }
     const dependencies = item.kind === 'block' ? [drill.start, ...drill.items.filter(it => it !== item), ...drill.items.flatMap(it => it.route || [])].map(it => h.floorAt(it.x, it.z, it.y, it.kind === 'block' ? it.id : undefined) ?? it.y ?? 0) : [];
@@ -91,7 +93,7 @@ export function createView3D(container, { redraw = () => {} } = {}) {
     const dx = item.x - previous.x, dy = y - previous.y, dz = item.z - previous.z;
     const block = item.kind === 'block' ? h.gameBlock(item, item.id, y) : null;
     for (const object of things.children) {
-      if (object.userData.ownerId !== sel && object.userData.hit?.id !== sel) continue;
+      if (object.userData.ownerId !== sel && object.userData.hit?.id !== sel && object.userData.moveWith !== sel) continue;
       if (object.userData.ownerId === sel) {
         const position = block?.position || { x: item.x, y: y + item.height / 2, z: item.z };
         object.position.set(position.x, position.y, position.z); object.updateMatrixWorld(true);
@@ -103,7 +105,7 @@ export function createView3D(container, { redraw = () => {} } = {}) {
       if (object.userData.hit?.action === 'rotate') object.userData.hit.planeY += dy;
       object.updateMatrixWorld(true);
     }
-    for (const label of labelList) if (label.ownerId === sel) label.pos.set(item.x, block ? block.position.y + item.h / 2 + .4 : y + item.height + .4, item.z);
+    for (const label of labelList) if (label.moveWith === sel) label.pos.set(label.pos.x + dx, label.pos.y + dy, label.pos.z + dz); else if (label.ownerId === sel) label.pos.set(item.x, block ? block.position.y + item.h / 2 + .4 : y + item.height + .4, item.z);
     return true;
   }
 
@@ -130,7 +132,7 @@ export function createView3D(container, { redraw = () => {} } = {}) {
 
   // ---------- world: training range floor or the map's collision as a blockout ----------
   function setWorld(map, rangeSize, drill, detailed = false) {
-    const k = map ? `map:${map.id}:${drill.arenaTheme}:${detailed}` : [rangeSize, drill.arenaWallHeight, drill.arenaTheme, drill.floorSurface, drill.wallSurface, drill.floorTileScale, drill.wallTileScale].join('|');
+    const k = map ? `map:${map.id}:${drill.arenaTheme}:${detailed}` : [rangeSize, drill.arenaWallHeight, drill.arenaTheme, drill.floorSurface, drill.wallSurface, drill.floorTileScale, drill.wallTileScale, JSON.stringify(drill.arenaColors || null)].join('|');
     if (k === worldKey) return;
     worldKey = k;
     detail.clear();
@@ -147,7 +149,7 @@ export function createView3D(container, { redraw = () => {} } = {}) {
     // The game's map shaders expect the game's own fog; the editor fog would black them out.
     scene.fog = map && detailed ? null : editorFog;
     status.hidden = true;
-    const backdrop = !map && !darkArena(drill) ? 0xc1c5cb : 0x07090c;
+    const backdrop = map ? 0x07090c : new THREE.Color(arenaColor(drill, 'sky')).getHex();
     renderer.setClearColor(backdrop); editorFog.color.setHex(backdrop);
     disposeGroup(world);
     surfaces.length = 0;
@@ -254,7 +256,7 @@ export function createView3D(container, { redraw = () => {} } = {}) {
   function surfaceMaterial(spec, extra = {}) {
     return sharedMaterial('surface:' + JSON.stringify([spec, extra]), () => {
       const material = new THREE.MeshStandardMaterial({ color: spec.color, roughness: .8, ...extra });
-      if (spec.surface) aimApplySurface(material, aimSurfaceSpec(spec.color, { pattern: spec.surface, seam: spec.surfaceSeam, scale: spec.surfaceScale, simple: spec.surfaceStyle === 'squares', industrial: spec.surfaceStyle?.startsWith('industrial'), industrialGrid: spec.surfaceStyle === 'industrial-grid' }));
+      if (spec.surface) aimApplySurface(material, aimSurfaceSpec(spec.color, { pattern: spec.surface, seam: spec.surfaceSeam, scale: spec.surfaceScale, simple: spec.surfaceStyle === 'squares', industrial: spec.surfaceStyle?.startsWith('industrial'), industrialGrid: spec.surfaceStyle === 'industrial-grid', crate: spec.surfaceStyle?.startsWith('crates'), crateFloor: spec.surfaceStyle === 'crates-floor', crateWall: spec.surfaceStyle === 'crates-wall' }));
       return material;
     });
   }
@@ -302,9 +304,9 @@ export function createView3D(container, { redraw = () => {} } = {}) {
     // its end arrows (wallEnd), which also turn the wall.
     for (const s of [-1, 1]) {
       if (it.kind !== 'wall') add(point(s * (dims.w / 2 + .05), base + dims.h / 2, 0), 'w', u, s);
-      if (it.shape !== 'pillar') add(point(0, base + dims.h / 2, s * (dims.d / 2 + .05)), 'd', v, s);
+      if (it.shape !== 'pillar' && !(it.kind === 'block' && (it.shape === 'paint' || it.shape === 'arrow') && (it.wall === true || ['circle', 'ring'].includes(it.paintShape)))) add(point(0, base + dims.h / 2, s * (dims.d / 2 + .05)), 'd', v, s);
     }
-    add(point(0, base + dims.h + .05, 0), 'h', { x: 0, y: 1, z: 0 }, 1);
+    if (!(it.kind === 'block' && (it.shape === 'paint' || it.shape === 'arrow'))) add(point(0, base + dims.h + .05, 0), 'h', { x: 0, y: 1, z: 0 }, 1);
     rotationArrow(it, base, dims, point);
   }
   function rotationArrow(it, base, dims, point) {
@@ -346,7 +348,7 @@ export function createView3D(container, { redraw = () => {} } = {}) {
   }
 
   // A game block (from gameBlock()) split into the game's own parts.
-  function addBlock(block, parts, material, hit) {
+  function addBlock(block, parts, material, hit, noSurface = false) {
     const group = new THREE.Group();
     group.position.set(block.position.x, block.position.y, block.position.z);
     group.rotation.y = block.rotationY || 0;
@@ -357,7 +359,8 @@ export function createView3D(container, { redraw = () => {} } = {}) {
       const m = new THREE.Mesh(geo, material);
       m.scale.set(p.half.x * 2, p.half.y * 2, p.half.z * 2);
       m.position.set(p.center.x, p.center.y, p.center.z);
-      if (hit) { pickable(m, hit); m.userData.surface = true; surfaces.push(m); }
+      if (p.rotY) m.rotation.y = p.rotY; // floor-marks-v1: arrow head pieces
+      if (hit) { pickable(m, hit); if (!noSurface) { m.userData.surface = true; surfaces.push(m); } }
       group.add(m);
     }
     things.add(group);
@@ -365,8 +368,30 @@ export function createView3D(container, { redraw = () => {} } = {}) {
     return group;
   }
 
-  function addBot(it, y, selected, h) {
+  function addBot(it, y, selected, h, drill) {
     const g = new THREE.Group();
+    if (isDot(it)) {
+      // dot-bots-v1: the ball at its height over a thin stand line; the group stays on the floor like a bot.
+      const r = dotRadius(it), up = dotHeight(it);
+      const ball = pickable(new THREE.Mesh(sharedGeometry('dot-ball:' + r, () => new THREE.SphereGeometry(r, 20, 14)), new THREE.MeshBasicMaterial({ color: new THREE.Color(dotColor(drill, it)) })), { type: "item", id: it.id });
+      ball.position.y = up;
+      // An invisible bigger ball so a small dot is still easy to click and drag.
+      const grab = pickable(new THREE.Mesh(sharedGeometry('dot-grab', () => new THREE.SphereGeometry(0.45, 12, 8)), HIDDEN), { type: "item", id: it.id });
+      grab.position.y = up;
+      // dot-bots-v3: just the ball (no stand or floor ring); selected: a soft white shell around it.
+      g.add(ball, grab);
+      if (selected) { const shell = new THREE.Mesh(sharedGeometry('dot-shell:' + r, () => new THREE.SphereGeometry(r + 0.08, 20, 14)), glow(0xffffff, 0.3)); shell.position.y = up; g.add(shell); }
+      // dot-bots-v4: white arrows above (higher) and below (lower) the ball; drag them to set its height.
+      if (selected) for (const sign of [1, -1]) {
+        const at = { x: it.x, y: y + up + sign * (r + 0.25), z: it.z };
+        arrowHandle(at.x, at.y, at.z, { x: 0, y: sign, z: 0 }, 0xffffff, { type: 'transform', id: it.id, action: 'resize', dimension: 'height', sign, origin: at, axis: { x: 0, y: sign, z: 0 } }, 1);
+      }
+      g.position.set(it.x, y, it.z);
+      things.add(g);
+      bots.set(it.id, { group: g, y, item: it });
+      labelList.push({ text: h.label(it), pos: new THREE.Vector3(it.x, y + up + r + 0.35, it.z), strong: selected, follow: it.id });
+      return;
+    }
     const tall = it.crouch ? 1.15 : 1.75;
     const bodyMat = mat(it.shoots !== "off" ? RED_SHOOT : RED, { emissive: selected ? 0x553333 : 0x000000 });
     const body = pickable(new THREE.Mesh(new THREE.CapsuleGeometry(0.3, tall - 0.6, 4, 12), bodyMat), { type: "item", id: it.id });
@@ -385,10 +410,13 @@ export function createView3D(container, { redraw = () => {} } = {}) {
     g.position.set(it.x, y, it.z);
     g.rotation.y = rad(h.facingOf(it));
     things.add(g);
-    bots.set(it.id, { group: g, y, item: it });
+    const entry = { group: g, y, item: it, body, nose, tall, mesh: null, low: it.crouch && it.move !== "copycat" };
+    bots.set(it.id, entry);
     if (showModels) {
       const wear = (model) => {
-        g.add(new THREE.Mesh(model.geometry, model.material));
+        entry.mesh = new THREE.Mesh(model.geometry, model.material);
+        g.add(entry.mesh);
+        if (it.move === "copycat") entry.low = undefined; // copycatPose picks the pose on the next frame
         // The pill stays as the invisible thing you click and drag.
         body.material = HIDDEN; nose.visible = false;
       };
@@ -421,7 +449,13 @@ export function createView3D(container, { redraw = () => {} } = {}) {
     // structures and walls
     for (const it of drill.items) {
       const isSel = it.id === sel;
-      if (it.kind === "block") {
+      if (it.kind === "block" && h.isMark(it)) {
+        // floor-marks-v1: flat Paint / Arrow; not a surface to stand things on.
+        const block = h.gameBlock(it, it.id, Y(it.x, it.z, it.y));
+        addBlock(block, h.markParts(it), surfaceMaterial({ color: h.markColor(it) }, { emissive: isSel ? 0x333333 : 0x000000 }), { type: "item", id: it.id }, true);
+        if (isSel && !previewing && it.shape !== 'holddot') resizeHandles(it, block.position.y - block.size.y / 2);
+        labelList.push({ ownerId: it.id, text: h.label(it), pos: new THREE.Vector3(it.x, block.position.y + block.size.y / 2 + 0.4, it.z), strong: isSel });
+      } else if (it.kind === "block") {
         const block = h.gameBlock(it, it.id, Y(it.x, it.z, it.y));
         const m = it.invisible ? glow(AIR, isSel ? 0.35 : 0.18) : surfaceMaterial(surfaceFor(drill, it, it.shape === 'floor'), { emissive: isSel ? 0x333333 : 0x000000 }); // studio-air-floor
         addBlock(block, h.blockParts(block), m, { type: "item", id: it.id });
@@ -438,15 +472,28 @@ export function createView3D(container, { redraw = () => {} } = {}) {
         }
         labelList.push({ ownerId: it.id, text: h.label(it), pos: new THREE.Vector3(it.x, y + it.height + 0.4, it.z), strong: isSel });
       } else if (it.kind === "smoke") {
-        // The ball the game blocks sight with: its radius around the cloud's middle (floor + height + the agent's lift).
-        const y = Y(it.x, it.z, it.y), spec = h.smokeSpec(it), lift = it.height || 0, cy = y + lift + spec.lift;
-        const s = pickable(new THREE.Mesh(sharedGeometry('smoke:' + spec.radius, () => new THREE.SphereGeometry(spec.radius, 24, 16)), glow(0xa974ff, isSel ? 0.3 : 0.18)), { type: "item", id: it.id });
-        s.position.set(it.x, cy, it.z);
+        // The ball (or Cypher Cage cylinder) the game blocks sight with: floor + height + the agent's lift.
+        const y = Y(it.x, it.z, it.y), spec = h.smokeSpec(it), lift = it.height || 0, cy = y + lift + spec.lift, n0 = things.children.length;
+        const isCy = !!spec.cylinder;
+        const topY = isCy ? cy + (spec.height || 2.9) : cy + spec.radius;
+        const color = isCy ? 0x38e8ff : 0xa974ff;
+        const geo = isCy
+          ? sharedGeometry(`cage:${spec.radius}:${spec.height || 2.9}`, () => new THREE.CylinderGeometry(spec.radius, spec.radius, spec.height || 2.9, 32, 1, true))
+          : sharedGeometry('smoke:' + spec.radius, () => new THREE.SphereGeometry(spec.radius, 24, 16));
+        const s = pickable(new THREE.Mesh(geo, glow(color, isSel ? 0.32 : 0.2, true)), { type: "item", id: it.id });
+        s.position.set(it.x, isCy ? cy + (spec.height || 2.9) / 2 : cy, it.z);
         things.add(s);
-        if (lift > 0) polyline([{ x: it.x, y: y + 0.02, z: it.z }, { x: it.x, y: cy - spec.radius, z: it.z }], 0xa974ff, true);
+        if (isCy) {
+          const ring = new THREE.Mesh(sharedGeometry(`cage-ring:${spec.radius}`, () => new THREE.RingGeometry(spec.radius - 0.12, spec.radius, 32)), new THREE.MeshBasicMaterial({ color: 0x8ef5ff, side: THREE.DoubleSide }));
+          ring.rotation.x = -Math.PI / 2;
+          ring.position.set(it.x, cy + 0.02, it.z);
+          things.add(ring);
+        }
+        if (lift > 0) polyline([{ x: it.x, y: y + 0.02, z: it.z }, { x: it.x, y: isCy ? cy : cy - spec.radius, z: it.z }], color, true);
         // Height: a white dot on top, dragged straight up or down.
-        if (isSel) arrowHandle(it.x, cy + spec.radius + 0.2, it.z, { x: 0, y: 1, z: 0 }, 0xffffff, { type: 'transform', id: it.id, action: 'resize', dimension: 'height', sign: 1, origin: { x: it.x, y: cy + spec.radius + 0.2, z: it.z }, axis: { x: 0, y: 1, z: 0 } }, 1.2);
-        labelList.push({ text: h.label(it) + (lift ? ` · ${lift.toFixed(1)} m up` : ""), pos: new THREE.Vector3(it.x, cy + spec.radius + 0.7, it.z), strong: isSel });
+        if (isSel) arrowHandle(it.x, topY + 0.2, it.z, { x: 0, y: 1, z: 0 }, 0xffffff, { type: 'transform', id: it.id, action: 'resize', dimension: 'height', sign: 1, origin: { x: it.x, y: topY + 0.2, z: it.z }, axis: { x: 0, y: 1, z: 0 } }, 1.2);
+        labelList.push({ moveWith: it.id, text: h.label(it) + (lift ? ` · ${lift.toFixed(1)} m up` : ""), pos: new THREE.Vector3(it.x, topY + 0.7, it.z), strong: isSel });
+        for (let i = n0; i < things.children.length; i++) things.children[i].userData.moveWith = it.id; // smoke-drag-v1: moved as one while dragging
       } else if (it.kind === "targets") {
         const y = Y(it.x, it.z, it.y) + (it.lift ?? 1.6);
         const zone = pickable(new THREE.Mesh(new THREE.PlaneGeometry(Math.max(0.6, it.width), Math.max(0.6, it.height)), glow(new THREE.Color(targetColor(drill)).getHex(), isSel ? 0.3 : 0.15)), { type: "item", id: it.id });
@@ -477,6 +524,12 @@ export function createView3D(container, { redraw = () => {} } = {}) {
     for (const it of drill.items.filter((i) => i.kind === "bot")) {
       const isSel = it.id === sel;
       const y = Y(it.x, it.z, it.y);
+      // waves-tabs-v1: a bot of another wave than the one being edited: a faint see-through body, still clickable.
+      if (h.faded && h.faded(it)) {
+        const ghost = pickable(new THREE.Mesh(sharedGeometry('spot-body', () => new THREE.CylinderGeometry(0.3, 0.3, 1.75, 16).translate(0, 0.875, 0)), glow(0xb8c0c8, 0.12)), { type: "item", id: it.id });
+        ghost.position.set(it.x, y, it.z); things.add(ghost);
+        continue;
+      }
       if (it.route) {
         const pts = it.route.map((p) => ({ x: p.x, y: Y(p.x, p.z, p.y) + 0.08, z: p.z }));
         polyline(it.move === "patrol" && pts.length > 2 ? [...pts, pts[0]] : pts, isSel ? ORANGE : 0x8a6a3a, true);
@@ -486,7 +539,21 @@ export function createView3D(container, { redraw = () => {} } = {}) {
       // Drag the ring/body (or point 1) to move the whole spot; points 2+ move on their own.
       if (Array.isArray(it.spots)) it.spots.forEach((s, j) => {
         const sy = Y(s.x, s.z, s.y), move = { type: "spotMove", id: it.id, spot: j, index: s.route ? 0 : -1 };
-        const ring = pickable(new THREE.Mesh(sharedGeometry('spot-ring', () => new THREE.RingGeometry(0.45, 0.62, 32).rotateX(-Math.PI / 2)), glow(SPOT, isSel ? 0.85 : 0.45)), move);
+        if (isDot(it)) {
+          // dot-spots-v1: a dot's spot is a see-through purple ball at its own height (on its wall if it has one).
+          const r = dotRadius(it), up = Number.isFinite(s.dotHeight) ? s.dotHeight : dotHeight(it);
+          const ball = pickable(new THREE.Mesh(new THREE.SphereGeometry(Math.max(r, 0.12), 20, 14), glow(SPOT, isSel ? 0.55 : 0.3)), move);
+          ball.position.set(s.x, sy + up, s.z); things.add(ball);
+          const grab = pickable(new THREE.Mesh(new THREE.SphereGeometry(0.45, 10, 8), new THREE.MeshBasicMaterial({ visible: false })), move);
+          grab.position.copy(ball.position); things.add(grab);
+          // dot-spots-v2: white up / down arrows on each spot of the selected dot: drag to set that spot's height.
+          if (isSel) for (const sign of [1, -1]) {
+            const at = { x: s.x, y: sy + up + sign * (r + 0.25), z: s.z };
+            arrowHandle(at.x, at.y, at.z, { x: 0, y: sign, z: 0 }, 0xffffff, { type: 'transform', id: it.id, action: 'resize', dimension: 'height', sign, spot: j, origin: at, axis: { x: 0, y: sign, z: 0 } }, 1);
+          }
+          return;
+        }
+        const ring =pickable(new THREE.Mesh(sharedGeometry('spot-ring', () => new THREE.RingGeometry(0.45, 0.62, 32).rotateX(-Math.PI / 2)), glow(SPOT, isSel ? 0.85 : 0.45)), move);
         ring.position.set(s.x, sy + 0.05, s.z); things.add(ring);
         const ghost = pickable(new THREE.Mesh(sharedGeometry('spot-body', () => new THREE.CylinderGeometry(0.3, 0.3, 1.75, 16).translate(0, 0.875, 0)), glow(SPOT, isSel ? 0.22 : 0.1)), move);
         ghost.position.set(s.x, sy, s.z); things.add(ghost);
@@ -497,11 +564,16 @@ export function createView3D(container, { redraw = () => {} } = {}) {
         } else if (isSel) handle(s.x, sy + 0.15, s.z, SPOT, move, 0.28);
         // A peeker's A-D strafe at this spot's peek point; drag an end for this spot's own width.
         if (it.move === "peek" && it.peekStrafe && s.route && s.route[1]) {
-          const sp = s.route[1], a = h.across(sp), half = h.spotPeekWidth(it, s) / 2, py = Y(sp.x, sp.z, sp.y);
+          const sp = s.route[1], a = h.across(it, sp), half = h.spotPeekWidth(it, s) / 2, py = Y(sp.x, sp.z, sp.y);
           polyline([{ x: sp.x - a.x * half, y: py + 0.1, z: sp.z - a.z * half }, { x: sp.x + a.x * half, y: py + 0.1, z: sp.z + a.z * half }], SPOT, it.peekStrafe === "random");
           if (isSel) for (const k of [-1, 1]) endArrow({ x: sp.x + a.x * half * k, z: sp.z + a.z * half * k }, py + 0.15, { x: a.x * k, z: a.z * k }, ORANGE, { type: "spotPeekWidth", id: it.id, spot: j });
         }
       });
+      const hp = h.hunterPaths ? h.hunterPaths(it) : null; // hunter-route-v1
+      if (hp) for (const p of hp) {
+        polyline(p.pts.map((q) => ({ x: q.x, y: Y(q.x, q.z, it.y) + 0.1, z: q.z })), isSel ? ORANGE : 0x8a6a3a, true);
+        if (p.stop) { const dot = new THREE.Mesh(sharedGeometry('hunter-stop', () => new THREE.SphereGeometry(0.22, 14, 10)), new THREE.MeshBasicMaterial({ color: RED_SHOOT })); dot.position.set(p.stop.x, Y(p.stop.x, p.stop.z, it.y) + 0.25, p.stop.z); things.add(dot); }
+      }
       const run = h.runFrames(it);
       if (run) {
         const pts = [];
@@ -509,19 +581,20 @@ export function createView3D(container, { redraw = () => {} } = {}) {
         polyline(pts, isSel ? ORANGE : 0x8a6a3a);
       }
       if (it.move === "strafe") {
-        const a = h.across(it), half = it.width / 2;
+        const a = h.across(it), half = it.width / 2, y = isDot(it) ? Y(it.x, it.z, it.y) + dotHeight(it) : Y(it.x, it.z, it.y);
         polyline([{ x: it.x - a.x * half, y: y + 0.08, z: it.z - a.z * half }, { x: it.x + a.x * half, y: y + 0.08, z: it.z + a.z * half }], isSel ? ORANGE : 0x8a6a3a);
         if (isSel) for (const s of [-1, 1]) endArrow({ x: it.x + a.x * half * s, z: it.z + a.z * half * s }, y + 0.15, { x: a.x * s, z: a.z * s }, ORANGE, { type: "width", id: it.id });
       }
       // A peeker's A-D strafe at its peek spot (point 2); drag an end to set how wide.
       if (it.move === "peek" && it.peekStrafe && it.route && it.route[1]) {
-        const sp = it.route[1], a = h.across(sp), half = h.peekWidth(it) / 2, sy = Y(sp.x, sp.z, sp.y);
+        const sp = it.route[1], a = h.across(it, sp), half = h.peekWidth(it) / 2, sy = Y(sp.x, sp.z, sp.y);
         polyline([{ x: sp.x - a.x * half, y: sy + 0.1, z: sp.z - a.z * half }, { x: sp.x + a.x * half, y: sy + 0.1, z: sp.z + a.z * half }], isSel ? ORANGE : 0x8a6a3a, it.peekStrafe === "random");
         if (isSel) for (const s of [-1, 1]) endArrow({ x: sp.x + a.x * half * s, z: sp.z + a.z * half * s }, sy + 0.15, { x: a.x * s, z: a.z * s }, ORANGE, { type: "peekWidth", id: it.id });
       }
-      if (isSel && h.fixedFacing(it)) {
-        const f = h.dir(it.facing);
-        handle(it.x + f.x * 2.2, y + 1.5, it.z + f.z * 2.2, 0xffffff, { type: "botTurn", id: it.id });
+      if (isSel && h.fixedFacing(it) && !isDot(it)) {
+        // peek-facing-v2: a peeker's turn handle sits at its peek spot (point 2), where its direction matters.
+        const f = h.dir(h.facingOf(it)), o = h.turnFrom(it), oy = o === it ? y : Y(o.x, o.z, o.y);
+        handle(o.x + f.x * 2.2, oy + 1.5, o.z + f.z * 2.2, 0xffffff, { type: "botTurn", id: it.id });
       }
       const fl = h.flashPath(it);
       if (fl) {
@@ -542,7 +615,7 @@ export function createView3D(container, { redraw = () => {} } = {}) {
         const pop = fl.flight ? fl.flight.at : { x: fl.target.x, y: fl.toY, z: fl.target.z };
         flashes.push({ id: it.id, pts, ball, burst, at: new THREE.Vector3(pop.x, pop.y, pop.z), fly: fl.flight?.fly, glow: fl.flight?.glow });
       }
-      addBot(it, y, isSel, h);
+      addBot(it, y, isSel, h, drill);
     }
 
     // you
@@ -557,6 +630,17 @@ export function createView3D(container, { redraw = () => {} } = {}) {
     polyline([{ x: st.x, y: sy + 1.6, z: st.z }, { x: st.x + d.x * 4, y: sy + 1.6, z: st.z + d.z * 4 }], GREEN);
     handle(st.x + d.x * 4, sy + 1.6, st.z + d.z * 4, GREEN, { type: "turn" });
     labelList.push({ text: "YOU", pos: new THREE.Vector3(st.x, sy + 2.2, st.z), strong: sel === "start", you: true });
+    // hunter-marks-v1: the selected Hunter's stop ring / peek line around your start (dashed orange on the floor).
+    const hm = hunterMarks(drill.items.find((i) => i.id === sel), drill);
+    if (hm) {
+      let pts;
+      if (hm.kind === "ring") { pts = []; for (let i = 0; i <= 96; i++) { const t = (i / 96) * Math.PI * 2, x = hm.center.x + Math.cos(t) * hm.r, z = hm.center.z + Math.sin(t) * hm.r; pts.push({ x, y: Y(x, z, st.y) + 0.12, z }); } }
+      else { pts = []; for (let i = 0; i <= 24; i++) { const x = hm.a.x + (hm.b.x - hm.a.x) * i / 24, z = hm.a.z + (hm.b.z - hm.a.z) * i / 24; pts.push({ x, y: Y(x, z, st.y) + 0.12, z }); } }
+      const l = polyline(pts, ORANGE, true);
+      l.material.depthTest = false; l.renderOrder = 8;
+      const lp = hm.kind === "ring" ? { x: hm.center.x + h.dir(st.facing).x * hm.r, z: hm.center.z + h.dir(st.facing).z * hm.r } : hm.center;
+      labelList.push({ text: hm.label, pos: new THREE.Vector3(lp.x, Y(lp.x, lp.z, st.y) + 0.6, lp.z), strong: true });
+    }
     // Extra places you can start (one is picked each round): see-through green bodies with where they look.
     if (Array.isArray(st.spots)) st.spots.forEach((s, j) => {
       const y2 = Y(s.x, s.z, s.y), f = h.dir(s.facing ?? st.facing);
@@ -569,15 +653,32 @@ export function createView3D(container, { redraw = () => {} } = {}) {
     pruneMaterials();
   }
 
+  // copycat-pose-v1 (19 Nov 2026): a copycat crouches in the preview when its recording does, like it
+  // does in the game: the crouching model (or a shorter pill) while the run's crouch is past half.
+  // Jumps already show as height; the Studio has only the standing and crouching models, no jump clip.
+  function copycatPose(b, crouch) {
+    if ((b.item.move !== "copycat" && b.item.move !== "hunter") || !b.body) return; // rush-pose-v1: Hunters crouch too
+    const low = (crouch ?? 0) > 0.5;
+    if (low === b.low) return;
+    b.low = low;
+    const k = low ? 1.15 / b.tall : 1;
+    b.body.scale.y = k; b.body.position.y = (b.tall * k) / 2; b.nose.position.y = b.tall * k - 0.25;
+    if (!b.mesh) return;
+    const ready = agentModelNow(b.item.look, low);
+    if (ready) { b.mesh.geometry = ready.geometry; b.mesh.material = ready.material; }
+    else if (ready === undefined) agentModel(b.item.look, low).then(() => { b.low = !low; redraw(); }); // swaps once loaded
+  }
+
   // ---------- preview: move bots and flashes ----------
   function animate(t, h) {
     for (const [id, b] of bots) {
       const at = h.previewPos(b.item, t);
+      copycatPose(b, at.crouch);
       b.group.visible = at.shown;
       // A copycat's height comes from its recording (jumps), others stand on the floor.
-      b.group.position.set(at.x, at.y ?? h.floorAt(at.x, at.z, b.y) ?? b.y, at.z);
+      b.group.position.set(at.x, (at.y ?? h.floorAt(at.x, at.z, b.y) ?? b.y) + (at.lift || 0), at.z); // lift: a Hunter's jump
       const lab = labelList.find((l) => l.follow === id);
-      if (lab) lab.pos.set(at.x, b.group.position.y + 2.1, at.z);
+      if (lab) lab.pos.set(at.x, b.group.position.y + (isDot(b.item) ? dotHeight(b.item) + dotRadius(b.item) + 0.35 : 2.1), at.z);
       const fl = flashes.find((f) => f.id === id);
       if (fl) {
         const age = at.flashAge, fly = fl.fly ?? h.FUSE, glow = fl.glow ?? 0.6;
@@ -591,16 +692,18 @@ export function createView3D(container, { redraw = () => {} } = {}) {
   function still(h) {
     for (const b of bots.values()) {
       const at = h.stillPos(b.item);
+      copycatPose(b, at ? at.crouch : 0);
       b.group.visible = true;
       b.group.position.set(at ? at.x : b.item.x, at ? at.y : b.y, at ? at.z : b.item.z);
     }
     for (const f of flashes) { f.ball.visible = false; f.burst.visible = false; }
-    for (const l of labelList) if (l.follow) { const b = bots.get(l.follow); if (b) l.pos.set(b.group.position.x, b.group.position.y + (b.item.crouch ? 1.5 : 2.1), b.group.position.z); }
+    for (const l of labelList) if (l.follow) { const b = bots.get(l.follow); if (b) l.pos.set(b.group.position.x, b.group.position.y + (isDot(b.item) ? dotHeight(b.item) + dotRadius(b.item) + 0.35 : b.item.crouch ? 1.5 : 2.1), b.group.position.z); }
   }
 
   function render() {
     if (shownMap && shownMap.parent !== detail) detail.add(shownMap);
     placeCamera();
+    updateCrateOcclusion(scene, camera);
     // studio-arrow-handles: arrows keep about the same size on screen (never smaller than 1 m).
     for (const o of things.children) if (o.userData.arrow) { const s = Math.max(1, camera.position.distanceTo(o.position) * .045) * o.userData.arrow; if (o.scale.x !== s) { o.scale.setScalar(s); o.updateMatrixWorld(true); } }
     renderer.render(scene, camera);

@@ -1,7 +1,7 @@
 {
   "name": "aim-trainer",
   "productName": "openVaim",
-  "version": "1.5.0",
+  "version": "1.6.2",
   "description": "Offline desktop version of the open-aim trainer",
   "main": "main.js",
   "private": true,
@@ -9,9 +9,11 @@
   "scripts": {
     "prestart": "node ../scripts/build-scenarios.mjs",
     "start": "electron .",
-    "prebuild": "node ../scripts/build-scenarios.mjs",
+    "prebuild": "node ../scripts/build-scenarios.mjs && node ../scripts/content-list.mjs && node ../scripts/copy-vc-runtime.mjs",
     "build": "electron-builder --win portable nsis",
-    "check": "node ../scripts/build-scenarios.mjs --check"
+    "build:mac": "node ../scripts/build-scenarios.mjs && electron-builder --mac --config build/mac.cjs",
+    "check": "node ../scripts/build-scenarios.mjs --check",
+    "test": "npm run check && node --test \"../scripts/test-*.cjs\""
   },
   "build": {
     "appId": "local.aimtrainer.offline",
@@ -28,13 +30,16 @@
       "*.mjs",
       "*.css",
       "training-set.json",
+      "content-list.json",
+      "i18n/**/*",
       "package.json",
       "studio/**/*",
       "build/icon.ico",
       "!worker-trace-main.cjs",
       "!*.bak*",
       "!**/*.bak*",
-      "!test-maps.mjs"
+      "!test-maps.mjs",
+      "!studio/__test*"
     ],
     "extraResources": [
       {
@@ -50,7 +55,25 @@
         "to": "site",
         "filter": [
           "**/*",
-          "!**/source.json"
+          "!**/source.json",
+          "!aim-maps/**",
+          "!aim-viewmodel/**"
+        ]
+      },
+      {
+        "from": "../../native-push/build/release/apps/client",
+        "to": "native",
+        "filter": [
+          "aimval-engine.exe",
+          "*.dll",
+          "data/**/*"
+        ]
+      },
+      {
+        "from": "build/vc-runtime",
+        "to": "native",
+        "filter": [
+          "*.dll"
         ]
       }
     ],
