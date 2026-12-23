@@ -93,7 +93,7 @@ async function setup({ signal, onProgress }) {
   fs.mkdirSync(ROOT, { recursive: true });
   let manifest = readManifest();
   if (!manifest) {
-    const res = await fetch(`${require("./update-release-source.cjs").releaseSource().assets}v${GAME.version}/openVaim-manifest.json`, { signal });
+    const res = await fetch(`${require("./update-release-source.cjs").releaseSource("unkwsr/open-aim").assets}v${GAME.version}/openVaim-manifest.json`, { signal });
     if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { kind: "server", status: res.status });
     manifest = Buffer.from(await res.arrayBuffer());
     if (sha256(manifest) !== GAME.manifest) throw damaged("The file list");

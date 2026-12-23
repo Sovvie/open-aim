@@ -2,6 +2,7 @@
   "name": "aim-trainer",
   "productName": "openVaim",
   "version": "1.6.2",
+  "openVaimReleaseRepository": "Sovvie/open-aim",
   "description": "Offline desktop version of the open-aim trainer",
   "main": "main.js",
   "private": true,
